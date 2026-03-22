@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notification Service — Test Client</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: monospace; background: #0f111a; color: #c8d3e8; min-height: 100vh; padding: 24px; }
+    h1 { color: #7dd3fc; font-size: 18px; margin-bottom: 4px; }
+    .subtitle { font-size: 12px; color: #475569; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 900px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #1a1d2e; border: 1px solid #2a2d3e; border-radius: 8px; padding: 16px; }
+    .card h2 { font-size: 13px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 12px; }
+    label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 4px; margin-top: 10px; }
+    input, textarea { width: 100%; background: #0f111a; border: 1px solid #2a2d3e; color: #c8d3e8;
+      padding: 8px; border-radius: 4px; font-family: monospace; font-size: 13px; }
+    input:focus, textarea:focus { outline: none; border-color: #3b82f6; }
+    textarea { resize: vertical; min-height: 60px; }
+    button { margin-top: 14px; width: 100%; background: #2563eb; color: #fff; border: none;
+      padding: 10px; border-radius: 4px; cursor: pointer; font-family: monospace; font-size: 13px;
+      transition: background 0.2s; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #374151; cursor: not-allowed; }
+    #status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #ef4444; margin-right: 6px; transition: background 0.3s; }
+    #status-dot.connected { background: #22c55e; }
+    #events { list-style: none; max-height: 360px; overflow-y: auto; }
+    #events li { padding: 8px 10px; border-left: 3px solid #2a2d3e; margin-bottom: 6px;
+      font-size: 12px; background: #0f111a; border-radius: 0 4px 4px 0; animation: fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+    #events li.queued     { border-color: #60a5fa; }
+    #events li.processing { border-color: #f59e0b; }
+    #events li.sent       { border-color: #22c55e; }
+    #events li.failed     { border-color: #ef4444; }
+    #events li.connected  { border-color: #a855f7; }
+    .ts { color: #475569; font-size: 11px; }
+    #response { margin-top: 10px; font-size: 12px; color: #94a3b8; min-height: 40px;
+      white-space: pre-wrap; word-break: break-all; }
+    .hint { font-size: 11px; color: #374151; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Notification Service — Test Client</h1>
+  <p class="subtitle">Real-time WebSocket demo · Requires server on localhost:3000</p>
+
+  <div class="grid">
+    <!-- Send Email Panel -->
+    <div class="card">
+      <h2>Send Email Job</h2>
+      <label>To</label>
+      <input id="to" type="email" value="test@example.com" />
+      <label>Subject</label>
+      <input id="subject" type="text" value="Welcome to the Platform" />
+      <label>Message</label>
+      <textarea id="message">Welcome! Your account has been created.</textarea>
+      <button id="send-btn" onclick="sendEmail()">Queue Email →</button>
+      <div id="response">API response will appear here...</div>
+      <p class="hint">After sending, check ethereal.email/messages to view the captured email.</p>
+    </div>
+
+    <!-- WebSocket Events Panel -->
+    <div class="card">
+      <h2>
+        <span id="status-dot"></span>
+        WebSocket Events
+      </h2>
+      <ul id="events">
+        <li class="ts">Waiting for events...</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const SERVER = 'http://localhost:3000';
+
+    // ── Connect to Socket.IO ──────────────────────────────────────────────
+    // Pass email as query param to subscribe to room-scoped events only.
+    // The server joins this socket to a room named after the email.
+    const socket = io(SERVER, {
+      query: { email: document.getElementById('to').value },
+    });
+
+    socket.on('connect', () => {
+      document.getElementById('status-dot').classList.add('connected');
+      addEvent({ status: 'connected', email: '—', timestamp: new Date().toISOString() });
+    });
+
+    socket.on('disconnect', () => {
+      document.getElementById('status-dot').classList.remove('connected');
+    });
+
+    // Listen for job status events from the server
+    socket.on('notification-status', (payload) => {
+      addEvent(payload);
+    });
+
+    function addEvent(payload) {
+      const ul = document.getElementById('events');
+
+      // Remove the "Waiting for events..." placeholder on first event
+      if (ul.querySelector('.ts') && ul.children.length === 1) {
+        ul.innerHTML = '';
+      }
+
+      const li = document.createElement('li');
+      li.className = payload.status;
+      li.innerHTML = `
+        <strong>${payload.status.toUpperCase()}</strong> — ${payload.email}
+        ${payload.jobId ? `<br><span class="ts">job: ${payload.jobId}</span>` : ''}
+        ${payload.reason ? `<br><span class="ts">reason: ${payload.reason}</span>` : ''}
+        <br><span class="ts">${payload.timestamp}</span>
+      `;
+      ul.prepend(li);
+    }
+
+    // ── Send Email via REST API ───────────────────────────────────────────
+    async function sendEmail() {
+      const btn = document.getElementById('send-btn');
+      const body = {
+        to: document.getElementById('to').value,
+        subject: document.getElementById('subject').value,
+        message: document.getElementById('message').value,
+      };
+
+      const el = document.getElementById('response');
+      el.textContent = 'Sending...';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(`${SERVER}/notifications/email`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        el.textContent = `${res.status} ${res.statusText}\n${JSON.stringify(data, null, 2)}`;
+      } catch (e) {
+        el.textContent = `Error: ${e.message}\n\nIs the server running on localhost:3000?`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
